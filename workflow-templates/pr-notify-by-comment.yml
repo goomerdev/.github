@@ -20,35 +20,36 @@ jobs:
     steps:
       - name: Parse /send-review command
         id: cmd
+        # The comment body is attacker-controlled: it goes through env, never
+        # interpolated into this script. `read -r` trims and keeps a single line,
+        # which also stops a multi-line comment from forging extra outputs.
+        env:
+          BODY: ${{ github.event.comment.body }}
         run: |
-          BODY="${{ github.event.comment.body }}"
-          BODY="$(echo "$BODY" | tr -d '\r')"
+          read -r LINE <<< "${BODY//$'\r'/}"
 
-          if [[ ! "$BODY" =~ ^/send-review ]]; then
-            echo "trigger=false" >> $GITHUB_OUTPUT
+          if [[ ! "$LINE" =~ ^/send-review ]]; then
+            echo "trigger=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          TITLE="${BODY#/send-review}"
-          TITLE="$(echo "$TITLE" | xargs)"
+          read -r TITLE <<< "${LINE#/send-review}"
 
-          if [[ "$TITLE" == "" || "$TITLE" == "null" ]]; then
-            TITLE=""
-          fi
-
-          echo "trigger=true" >> $GITHUB_OUTPUT
-          echo "custom_title=$TITLE" >> $GITHUB_OUTPUT
+          echo "trigger=true" >> "$GITHUB_OUTPUT"
+          echo "custom_title=$TITLE" >> "$GITHUB_OUTPUT"
 
       - name: Fetch PR data
         if: steps.cmd.outputs.trigger == 'true'
         id: pr
         uses: actions/github-script@v7
+        env:
+          CUSTOM_TITLE: ${{ steps.cmd.outputs.custom_title }}
         with:
           script: |
             const prUrl = context.payload.issue.pull_request.url;
             const pr = await github.request(prUrl);
 
-            const customTitle = `${{ steps.cmd.outputs.custom_title }}`;
+            const customTitle = process.env.CUSTOM_TITLE || '';
 
             return {
               repo: `${context.repo.owner}/${context.repo.repo}`,
